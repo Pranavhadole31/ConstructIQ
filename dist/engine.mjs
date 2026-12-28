@@ -26,14 +26,15 @@ export function makeProject({name,type,floors,crew,pace}){
  return {name:name.trim(),type,floors,crew,pace,tasks:list};
 }
 export const defaults={onset:15,labour:65,material:7,weather:4,intervention:'none'};
-export const normal={onset:15,labour:100,material:0,weather:0,intervention:'none',availableWorkers:null,labourDays:14,materialScope:'steel',equipment:0,approval:0,quality:0,crewAdd:2,materialSaved:null,equipmentSaved:null,approvalSaved:null,qualitySaved:null};
-export const recoveryLabels={none:'No intervention',crew:'Add workers',expedite:'Faster material delivery',repair:'Restore equipment',approval:'Resolve approval delay',quality:'Resolve quality hold',combined:'Combined recovery'};
+export const normal={onset:15,labour:100,material:0,weather:0,intervention:'none',availableWorkers:null,labourDays:14,materialScope:'steel',equipment:0,approval:0,quality:0,crewAdd:2,labourBoost:null,materialSaved:null,equipmentSaved:null,approvalSaved:null,qualitySaved:null};
+export const recoveryLabels={none:'No intervention',crew:'Add workers',productivity:'Improve work coordination',expedite:'Faster material delivery',repair:'Restore equipment',approval:'Resolve approval delay',quality:'Resolve quality hold',combined:'Combined recovery'};
 const integer=(v,min,max,name)=>{if(!Number.isInteger(v)||v<min||v>max)throw new Error(name+' must be between '+min+' and '+max);return v;};
 export function normalizeScenario(input,project=defaultProject){
  const c={...normal,...input};
  integer(c.onset,0,365,'Start day');integer(c.labour,40,100,'Productivity');integer(c.labourDays,0,90,'Workforce disruption days');
  for(const k of ['material','weather','equipment','approval','quality'])integer(c[k],0,90,k);
  integer(c.crewAdd,0,30,'Additional workers');
+ if(c.labourBoost!==null)integer(c.labourBoost,0,60,'Productivity improvement');
  if(c.availableWorkers!==null)integer(c.availableWorkers,0,project.crew,'Available workers');
  for(const k of ['materialSaved','equipmentSaved','approvalSaved','qualitySaved'])if(c[k]!==null)integer(c[k],0,90,k);
  if(!['steel','foundation','services','finish','all'].includes(c.materialScope))throw new Error('Invalid material scope');
@@ -43,7 +44,7 @@ export function normalizeScenario(input,project=defaultProject){
 function reduction(days,requested){return Math.max(0,days-(requested===null?Math.floor(days/2):Math.min(requested,days)));}
 export function effectiveScenario(input,project=defaultProject){
  const c=normalizeScenario(input,project),enabled=k=>c.intervention===k||c.intervention==='combined';
- return {...c,effectiveMaterial:enabled('expedite')?reduction(c.material,c.materialSaved):c.material,effectiveEquipment:enabled('repair')?reduction(c.equipment,c.equipmentSaved):c.equipment,effectiveApproval:enabled('approval')?reduction(c.approval,c.approvalSaved):c.approval,effectiveQuality:enabled('quality')?reduction(c.quality,c.qualitySaved):c.quality,recoverCrew:enabled('crew')};
+ return {...c,effectiveMaterial:enabled('expedite')?reduction(c.material,c.materialSaved):c.material,effectiveEquipment:enabled('repair')?reduction(c.equipment,c.equipmentSaved):c.equipment,effectiveApproval:enabled('approval')?reduction(c.approval,c.approvalSaved):c.approval,effectiveQuality:enabled('quality')?reduction(c.quality,c.qualitySaved):c.quality,recoverCrew:enabled('crew'),recoverProductivity:enabled('productivity')};
 }
 export function recoveryOptions(config,project=defaultProject){
  const c=normalizeScenario(config,project), keys=['none'];
@@ -77,7 +78,7 @@ export function simulate(input=normal,project=defaultProject){
    if(!reason&&used+t.crew>crewCap)reason='Crew capacity';
    if(reason){blocked.push({id:t.id,reason});continue;}
    used+=t.crew;
-   const productivity=shock?Math.min(1,c.labour/100+(recovery&&c.availableWorkers===null?.25:0)):1;
+   const productivity=shock?Math.min(1,c.labour/100+(c.labourBoost===null?(recovery&&c.availableWorkers===null?.25:0):c.recoverProductivity?c.labourBoost/100:0)):1;
    if(t.start===null)t.start=day;
    t.remaining=Math.max(0,t.remaining-productivity); t.worked++;
    if(t.remaining<1e-8){t.remaining=0;t.end=day+1;log.push({day:day+1,id:t.id,event:'Completed '+t.name});}

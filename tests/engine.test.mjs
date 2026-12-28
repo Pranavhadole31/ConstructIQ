@@ -74,3 +74,42 @@ for(const floors of [1,3,8]){
  for(const mode of modelModes)assert.ok(buildGeometry(p,late,mode).every(g=>g.bounds.every(Number.isFinite)&&g.bounds.slice(0,3).every((v,i)=>v<g.bounds[i+3])));
 }
 console.log('Architectural geometry, stage state and cutaway tests passed.');
+
+import {predictRecovery} from '../dist/planner.mjs';
+const cases=[
+ {...normal,availableWorkers:2,onset:18,labourDays:14},
+ {...normal,onset:18,material:17},
+ {...normal,onset:18,labour:55},
+ {...normal,onset:18,equipment:17},
+ {...normal,onset:18,approval:30},
+ {...normal,onset:43,quality:20},
+ {...normal,onset:2,weather:12},
+ {...normal,availableWorkers:0,onset:18,labour:40,labourDays:30,material:22,equipment:15,approval:30,quality:45,weather:15},
+ {...normal,onset:365,material:30},
+ normal
+];
+const expected=['crew','expedite','productivity','repair','approval','quality',null,'combined',null,null];
+for(let i=0;i<cases.length;i++){
+ const plan=predictRecovery(cases[i],defaultProject);
+ assert.equal(plan.baseline.duration,simulate({...cases[i],intervention:'none'},defaultProject).duration);
+ assert.equal(plan.recommended.result.duration,Math.min(...plan.options.map(o=>o.result.duration)));
+ assert.ok(plan.recommended.recovered>=0);
+ if(expected[i]&&expected[i]!=='combined')assert.ok(plan.options.some(o=>o.key===expected[i]));
+ if(expected[i]==='combined')assert.ok(plan.options.some(o=>o.key==='combined'));
+ if(expected[i]===null)assert.equal(plan.recommended.key,'none');
+ for(const o of plan.options){
+  assert.equal(o.result.duration,simulate(o.config,defaultProject).duration);
+  assert.equal(o.config.weather,cases[i].weather);
+  assert.equal(o.config.intervention,o.key);
+  assert.ok(o.result.history.every(h=>h.used<=h.capacity&&h.capacity<=defaultProject.crew));
+  assert.ok(o.actions.every(a=>a.amount>=a.cautious&&a.cautious>=0));
+  for(const t of o.result.activities)for(const dep of t.deps)assert.ok(t.start>=o.result.activities.find(x=>x.id===dep).end);
+ }
+}
+const mixed=predictRecovery(cases[7],defaultProject);
+assert.ok(mixed.evaluated>=60);
+assert.deepEqual(predictRecovery(cases[7],defaultProject),mixed);
+assert.deepEqual(predictRecovery({...cases[7],crewAdd:0,materialSaved:90,labourBoost:60},defaultProject),mixed);
+assert.ok(predictRecovery(cases[6],defaultProject).weatherAdvice.includes('No weather-day reduction'));
+assert.equal(predictRecovery({...normal,availableWorkers:0,labourDays:0},defaultProject).options.length,1);
+console.log('Automatic recovery planner: deterministic examples, generated assumptions, safety holds, dependency constraints, combination ranking, and no-benefit scenarios passed.',{evaluated:mixed.evaluated,recommendation:mixed.recommended.label,daysRecovered:mixed.recommended.recovered});
