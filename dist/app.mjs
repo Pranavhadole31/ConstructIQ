@@ -1,7 +1,8 @@
-import {defaultProject,makeProject,defaults,normal,snapshot,percent,normalizeScenario,recoveryLabels} from './engine.mjs?v=0.6.0';
-import {recommendWithRL} from './rl-policy.mjs?v=0.6.0';
-import {benchmark} from './rl-benchmark.mjs?v=0.6.0';
-import {createViewer,buildGeometry,componentStatus} from './viewer.mjs?v=0.6.0';
+import {defaultProject,makeProject,defaults,normal,snapshot,percent,normalizeScenario,recoveryLabels} from './engine.mjs?v=0.7.0';
+import {recommendWithRL} from './rl-policy.mjs?v=0.7.0';
+import {initSlopeUI} from './slope-ui.mjs?v=0.7.0';
+import {benchmark} from './rl-benchmark.mjs?v=0.7.0';
+import {createViewer,buildGeometry,componentStatus} from './viewer.mjs?v=0.7.0';
 const $=id=>document.getElementById(id);
 let project=defaultProject;
 try{const saved=localStorage.getItem('constructiq-project-v03');if(saved)project=makeProject(JSON.parse(saved));}catch{}
@@ -23,7 +24,7 @@ const stages=[
  {name:'Finishing & checks',phase:'finish',heights:[29,29,29,29]}
 ];
 function activePreset(){
- return Object.keys(presets).find(k=>{const p=normalizeScenario(presets[k],project);return ['onset','labour','material','weather','availableWorkers','labourDays','materialScope','equipment','approval','quality'].every(f=>(f==='availableWorkers'?(p[f]??project.crew):p[f])===config[f]);});
+ return Object.keys(presets).find(k=>{const p=normalizeScenario(presets[k],project);return ['onset','labour','material','weather','availableWorkers','labourDays','materialScope','equipment','approval','quality','geotechHold'].every(f=>(f==='availableWorkers'?(p[f]??project.crew):p[f])===config[f]);});
 }
 function paintSelection(){
  document.querySelectorAll('[data-preset]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.preset===activePreset())));
@@ -54,7 +55,7 @@ function renderContractorViews(s){
 }
 function configFromUI(){return {...config,onset:+$('onset').value,labour:+$('labour').value,material:+$('material').value,weather:+$('weather').value,intervention:'none'};}
 function updateControlLabels(){for (const id of ['onset','labour','material','weather'])$(id+'Out').textContent=$(id).value+(id==='labour'?'%':' days');}
-const fieldMap={onset:'manualOnset',availableWorkers:'manualWorkers',labourDays:'manualLabourDays',labour:'manualProductivity',material:'manualMaterial',materialScope:'manualScope',weather:'manualWeather',equipment:'manualEquipment',approval:'manualApproval',quality:'manualQuality'};
+const fieldMap={onset:'manualOnset',availableWorkers:'manualWorkers',labourDays:'manualLabourDays',labour:'manualProductivity',material:'manualMaterial',materialScope:'manualScope',weather:'manualWeather',equipment:'manualEquipment',approval:'manualApproval',quality:'manualQuality',geotechHold:'manualGeotech'};
 function syncControls(){
  for(const k of ['onset','labour','material','weather'])$(k).value=config[k];
  $('manualWorkers').max=project.crew;$('plannedWorkers').textContent='Planned crew: '+project.crew+' workers';
@@ -92,9 +93,9 @@ function render(){
    :'<strong>Recommended: '+best.label+'</strong><p>Estimated completion <b>Day '+best.result.duration+'</b> · '+recoveredText(best.recovered)+' · '+(config.intervention===best.key?'Currently previewing recommendation.':'Select its card to preview the recommendation.')+' '+plan.evaluated+' candidate plans evaluated.</p>';
  const {rl}=plan,proposal=rl.proposal,reference=rl.reference;
  const pct=Math.round(100*benchmark.exactFinishMatches/benchmark.scenarios);
- const actionNames=proposal?.actions.map(a=>recoveryLabels[a.key]).join(' + ')||'Stop / no intervention';
+ const actionNames=proposal?(proposal.actions.map(a=>recoveryLabels[a.key]).join(' + ')||'Stop / no intervention'):'Not evaluated';
  const badge=rl.source==='rl'?'Learned plan accepted':'Verified baseline preferred';
- const comparison=proposal?'DQN + redundancy check: Day '+proposal.result.duration+' · exhaustive comparison: Day '+reference.result.duration+'.':'Learned policy unavailable. The baseline remains active.';
+ const comparison=proposal?'DQN + redundancy check: Day '+proposal.result.duration+' · exhaustive comparison: Day '+reference.result.duration+'.':(rl.error?.includes('Geotechnical')?'Geotechnical review hold is outside DQN training. Exhaustive planning only.':'Learned policy unavailable. The baseline remains active.');
  $('rlStatus').innerHTML='<div class="rl-top"><div><span class="rl-eyebrow">TRAINED DOUBLE DQN · LOCAL INFERENCE</span><h3>'+badge+'</h3><p>'+comparison+'</p></div><div class="rl-badge '+(rl.source==='rl'?'accepted':'fallback')+'">'+(rl.source==='rl'?'RL verified':'Verified fallback')+'</div></div><div class="rl-metrics"><div><span>Learned proposal</span><strong>'+actionNames+'</strong></div><div><span>Raw DQN finish match</span><strong>'+pct+'% ('+benchmark.exactFinishMatches+'/'+benchmark.scenarios+')</strong></div><div><span>Mean finish gap vs. exhaustive</span><strong>'+benchmark.meanFinishRegret+' days</strong></div></div><details><summary>Model training & decision trace</summary><p>Trained on '+rl.training.scenarios+' simulated projects, '+rl.training.transitions.toLocaleString()+' experience transitions and '+rl.training.gradientSteps.toLocaleString()+' gradient updates. The model adds candidate interventions one at a time, then stops.</p><p>'+(proposal?.trace.length?proposal.trace.map(t=>recoveryLabels[t.action]+' → Day '+t.finishDay).join(' · '):'No intervention selected.')+'</p><p>'+(proposal?.removed.length?'Redundant actions removed: '+proposal.removed.map(a=>recoveryLabels[a]).join(', ')+'.':'No redundant actions removed.')+'</p><p>Held-out synthetic results only; not real-project accuracy. Raw DQN worst finish gap: '+benchmark.worstFinishRegret+' days. After redundant-action removal, '+benchmark.acceptedAfterPruning+'/'+benchmark.scenarios+' proposals met the baseline objective. The exhaustive simulator overrides any weaker plan. No intervention is applied to a real site.</p></details>';
  const blocks=Object.entries(plan.blockedCounts).sort((a,b)=>b[1]-a[1]);
  $('diagnosis').textContent=blocks.length?'Observed simulated blockers: '+blocks.map(([k,n])=>k+' ('+n+' activity-days)').join(' · ')+'.':'No activity was blocked in the disrupted schedule; lower productivity may still delay work.';
@@ -162,4 +163,5 @@ for(const id of ['onset','labour','material','weather'])$(id).addEventListener('
 $('day').oninput=()=>{day=+$('day').value;render()};$('rotate').onclick=()=>{viewer.orbit(Math.PI/4);};
 $('play').onclick=()=>{if(playing){clearInterval(playing);playing=null;$('play').textContent='▶ Play progress';return;}if(day>=runs.selected.duration)day=0;$('play').textContent='Ⅱ Pause';playing=setInterval(()=>{day++;if(day>=runs.selected.duration){day=runs.selected.duration;clearInterval(playing);playing=null;$('play').textContent='▶ Play progress';}render();},350)};
 document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>{document.querySelectorAll('.nav').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.tab-panel').forEach(x=>x.classList.toggle('hidden',x.id!==b.dataset.tab));if(b.dataset.tab==='overview')draw(snapshot(runs.selected,day));});
+initSlopeUI();
 window.addEventListener('resize',()=>draw(snapshot(runs.selected,day)));refreshProject();syncControls();render();

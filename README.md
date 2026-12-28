@@ -1,5 +1,5 @@
 # ConstructIQ — Construction Twin Lab
-**Digital Agency OS · v0.6 research prototype**
+**Digital Agency OS · v0.7 research prototype**
 
 An interactive, dependency-free synthetic construction scheduling and perspective 3D project twin. Built for contractor walkthroughs and engineering scenario exploration.
 
@@ -79,3 +79,20 @@ node research/evaluate-rl.mjs 120
 node --test tests/engine.test.mjs tests/rl.test.mjs
 ```
 Training data is generated locally and ignored by Git. Evaluation results are in `research/benchmark.json`; weights and benchmark summary are included for static GitHub Pages inference. No SCOPE data, external AI API, PyTorch or paid compute is required. NumPy replaces the originally suggested PyTorch/SB3 stack for this lightweight reproducible prototype. No model is trained on real construction project outcomes, and no recommendations can authorize site work.
+
+
+## v0.7 — Geotechnical slope research and review-hold integration
+
+The new Slope research tab accepts a user-supplied local `constructiq-slope-regressor-v1` JSON artifact. The browser validates tree structure, finite inputs, feature schema, categories and per-feature training bounds, then calculates a research estimate for Factor of Safety and a dataset-style label. The output is not engineering clearance, a probability of slope failure, or a physical design criterion. Being in the marginal training ranges does not establish validity or applicability.
+
+A separate manual geotechnical review hold is entered in the Site conditions form using the common scenario start day. It blocks eligible excavation and foundation work for the entered planning duration; no simulated intervention shortens it. The slope research output does not automatically set or release the hold. Since the existing DQN was not trained with this condition, scenarios with a positive geotechnical hold use the exhaustive recovery planner instead of DQN inference. Real decisions require qualified site-specific assessment; the simulator cannot certify safety.
+
+### Train a model privately
+
+```sh
+python3 -m pip install numpy pandas scikit-learn
+python3 research/train_slope.py /path/to/authorized-slope-dataset.csv
+node --test tests/engine.test.mjs tests/rl.test.mjs tests/slope.test.mjs
+```
+
+The training script uses a held-out stratified row split, excludes the identifier and target-derived label from the regression features, preserves literal categorical values, evaluates a mean-predictor baseline, and exports portable histogram-gradient-boosting trees. It verifies exported predictions against scikit-learn. The script writes model and benchmark artifacts under `research/generated/`, already excluded from Git. The public project does not include user-provided slope data or derived model weights or metrics. Only load artifacts that you are authorized to use; obtain dataset source, license and any distribution conditions before public or commercial release. Random row-split metrics do not establish geographical, temporal, site-level or field generalization, particularly when the original data-generation process is unknown.

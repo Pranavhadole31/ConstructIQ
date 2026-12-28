@@ -1,7 +1,7 @@
 // Fixed-action finite-horizon planning MDP, using the same simulator as the baseline.
 // Each step adds a distinct intervention, or stops. Days of recovery are rewards.
-import {recoveryEnvironment} from './planner.mjs?v=0.6.0';
-import {simulate} from './engine.mjs?v=0.6.0';
+import {recoveryEnvironment} from './planner.mjs?v=0.7.0';
+import {simulate} from './engine.mjs?v=0.7.0';
 export const ACTIONS=['crew','productivity','expedite','repair','approval','quality','stop'];
 export const SCOPES=['steel','foundation','services','finish','all'];
 export const ACTION_PENALTY=.015; // action-count tie-break, not money

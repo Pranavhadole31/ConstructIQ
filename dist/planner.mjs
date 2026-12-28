@@ -1,6 +1,6 @@
 // Transparent simulator and exhaustive baseline used by the RL environment.
 // The six actions are evaluated individually and in all useful combinations.
-import {normalizeScenario, simulate, recoveryLabels} from './engine.mjs?v=0.6.0';
+import {normalizeScenario, simulate, recoveryLabels} from './engine.mjs?v=0.7.0';
 
 export const recoveryAssumptions = Object.freeze({
   crew: 'Scenario assumes qualified replacement workers available at disruption start.',

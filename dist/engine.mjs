@@ -26,13 +26,13 @@ export function makeProject({name,type,floors,crew,pace}){
  return {name:name.trim(),type,floors,crew,pace,tasks:list};
 }
 export const defaults={onset:15,labour:65,material:7,weather:4,intervention:'none'};
-export const normal={onset:15,labour:100,material:0,weather:0,intervention:'none',availableWorkers:null,labourDays:14,materialScope:'steel',equipment:0,approval:0,quality:0,crewAdd:2,labourBoost:null,materialSaved:null,equipmentSaved:null,approvalSaved:null,qualitySaved:null};
+export const normal={onset:15,labour:100,material:0,weather:0,intervention:'none',availableWorkers:null,labourDays:14,materialScope:'steel',equipment:0,approval:0,quality:0,geotechHold:0,crewAdd:2,labourBoost:null,materialSaved:null,equipmentSaved:null,approvalSaved:null,qualitySaved:null};
 export const recoveryLabels={none:'No intervention',crew:'Add workers',productivity:'Improve work coordination',expedite:'Faster material delivery',repair:'Restore equipment',approval:'Resolve approval delay',quality:'Resolve quality hold',combined:'Combined recovery'};
 const integer=(v,min,max,name)=>{if(!Number.isInteger(v)||v<min||v>max)throw new Error(name+' must be between '+min+' and '+max);return v;};
 export function normalizeScenario(input,project=defaultProject){
  const c={...normal,...input};
  integer(c.onset,0,365,'Start day');integer(c.labour,40,100,'Productivity');integer(c.labourDays,0,90,'Workforce disruption days');
- for(const k of ['material','weather','equipment','approval','quality'])integer(c[k],0,90,k);
+ for(const k of ['material','weather','equipment','approval','quality','geotechHold'])integer(c[k],0,90,k);
  integer(c.crewAdd,0,30,'Additional workers');
  if(c.labourBoost!==null)integer(c.labourBoost,0,60,'Productivity improvement');
  if(c.availableWorkers!==null)integer(c.availableWorkers,0,project.crew,'Available workers');
@@ -75,6 +75,7 @@ export function simulate(input=normal,project=defaultProject){
    if(['foundation','frame','roof'].includes(t.phase)&&within(c.effectiveEquipment))reason='Equipment unavailable';
    if((t.name==='Foundation'||t.phase==='roof'||t.name==='Testing & inspection')&&within(c.effectiveApproval))reason='Approval / inspection pending';
    if(t.phase==='finish'&&within(c.effectiveQuality))reason='Quality correction hold';
+   if(t.phase==='foundation'&&t.name!=='Site preparation'&&within(c.geotechHold))reason='Geotechnical review hold';
    if(!reason&&used+t.crew>crewCap)reason='Crew capacity';
    if(reason){blocked.push({id:t.id,reason});continue;}
    used+=t.crew;

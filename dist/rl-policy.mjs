@@ -1,7 +1,7 @@
 // Browser-local inference for the trained Double DQN. No API or runtime dependency.
-import {ACTIONS,FEATURE_VERSION,makeRLEnvironment} from './rl-env.mjs?v=0.6.0';
-import {policy} from './rl-weights.mjs?v=0.6.0';
-import {predictRecovery,recoveryEnvironment} from './planner.mjs?v=0.6.0';
+import {ACTIONS,FEATURE_VERSION,makeRLEnvironment} from './rl-env.mjs?v=0.7.0';
+import {policy} from './rl-weights.mjs?v=0.7.0';
+import {predictRecovery,recoveryEnvironment} from './planner.mjs?v=0.7.0';
 export function qValues(features,model=policy){
  if(model.featureVersion!==FEATURE_VERSION||features.length!==model.layers[0].w.length)throw Error('Incompatible policy');
  let x=features;
@@ -43,6 +43,7 @@ export function recommendWithRL(input,project){
  const env=recoveryEnvironment(input,project),base=predictRecovery(input,project,env);
  let proposal=null,error=null;
  try{
+  if(env.conditions.geotechHold>0)throw Error('Geotechnical review hold is outside the DQN training domain; using exhaustive schedule verification.');
   const rlEnv=makeRLEnvironment(input,project,env),inference=prunePolicy(rlEnv,inferPolicy(rlEnv));
   proposal={...env.evaluate(inference.actions),trace:inference.trace,mask:inference.mask,rawMask:inference.rawMask,rawDuration:inference.rawDuration,removed:inference.removed};
  }catch(e){error=String(e.message);}
