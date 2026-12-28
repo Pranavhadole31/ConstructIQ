@@ -1,5 +1,5 @@
 # ConstructIQ — Construction Twin Lab
-**Digital Agency OS · v0.5 research prototype**
+**Digital Agency OS · v0.6 research prototype**
 
 An interactive, dependency-free synthetic construction scheduling and perspective 3D project twin. Built for contractor walkthroughs and engineering scenario exploration.
 
@@ -30,7 +30,7 @@ node --test tests/engine.test.mjs
 ```
 
 ## Research boundaries
-Project data is original and synthetic. No SCOPE dataset or proprietary model is bundled. This is a conceptual 3D schematic, not BIM, a sensor-connected twin, an ML predictor, or a verified construction planning tool. Template durations and recovery assumptions are illustrative; professional planners must validate them. No intervention cost model or live site data. Browser storage is not a database.
+Project data is original and synthetic. No SCOPE dataset or proprietary model is bundled. This is a conceptual 3D schematic, not BIM, a sensor-connected twin, an empirically validated ML predictor, or a verified construction planning tool. Template durations and recovery assumptions are illustrative; professional planners must validate them. No intervention cost model or live site data. Browser storage is not a database.
 
 ## Future milestones
 CSV schedule import/validation, Next.js/FastAPI migration if justified, real site progress updates, costs, richer constraints, BIM integration, licensed data and predictive evaluation. Review code and third-party dataset licensing separately before distribution.
@@ -58,3 +58,24 @@ The site-condition form no longer asks contractors to enter possible solutions o
 Rules are intentionally transparent: replacement staffing restores the planned headcount (cautious: half missing crew, rounded down); productivity coordination restores half the lost percentage points (cautious: one quarter); material, equipment, approval and quality holds are reduced by half (cautious: one quarter, rounded down), subject to original hold limits. These are scenario assumptions, not learned predictions or confidence intervals. Actions are assumed available at the disruption start; no costs, market availability, real-site feasibility or safety certification are calculated. Weather holds, required inspections and quality acceptance cannot be bypassed. Weather advice is qualitative and no weather reduction is assumed.
 
 The prior v0.4 manual solution section is superseded by this workflow. Legacy simulation functions remain for reproducible tests. No external API, training dataset or paid service is needed for this prototype.
+
+
+## v0.6 — Double DQN recovery model
+
+A genuine trained, dependency-free-at-inference reinforcement-learning model now proposes recovery plans. The finite-horizon Markov decision process is a **planning** environment: each step adds one applicable intervention or stops. It does not claim to simulate live adaptive daily control; all chosen actions are still modeled as available from their disruption start. Invalid, repeated and unavailable actions are masked.
+
+- State: project parameters, entered disruptions, simulated blockers, current recovery mask, and schedule duration.
+- Six selectable intervention actions plus stop. Reward per addition is simulated finish-day improvement / 10 minus 0.015 (small action-count penalty, not actual money). The finite horizon permits gamma = 1.
+- Double DQN: 40 input features, 64 and 32 ReLU hidden units, seven Q outputs; masked Bellman targets, target network, Huber loss and Adam. The network trains through experience replay generated with real transitions from the same JS simulation. No optimum action labels are supplied.
+- The trained browser weights are in `dist/rl-weights.mjs`; inference is plain JavaScript. Deterministic post-processing removes redundant actions without increasing the finish estimate. The existing exhaustive optimizer remains the verification baseline. The learned proposal is only adopted if its finish day, number of interventions and cautious outcome meet the baseline objective; otherwise the exhaustive plan is shown. The browser exposes both results, provenance, training details and the learned decision sequence.
+- Synthetic benchmark: 320 training scenarios, 24,170 replay transitions, 5,000 gradient updates; 120 held-out scenarios with a separate random seed. Raw DQN matched the exhaustive finish date in 117/120 (97.5%), but matched the full objective in only 31/120 before removing redundant actions. With pruning, 117/120 met the full baseline objective. Mean raw recovery 10.483 days versus exhaustive 10.775 days; mean finish regret 0.292 days, worst 27 days. Fallback protects the selected plan in the remaining cases. These are **synthetic simulation results**, not construction-field accuracy or measured cost savings. The exhaustive planner has at most 64 combinations, so this demonstrates RL integration rather than a speedup or superior optimizer.
+
+### Reproduce training (locally)
+```sh
+python3 -m pip install numpy
+node research/generate-replay.mjs 320
+OPENBLAS_NUM_THREADS=1 python3 research/train_dqn.py --steps 5000 --seed 42
+node research/evaluate-rl.mjs 120
+node --test tests/engine.test.mjs tests/rl.test.mjs
+```
+Training data is generated locally and ignored by Git. Evaluation results are in `research/benchmark.json`; weights and benchmark summary are included for static GitHub Pages inference. No SCOPE data, external AI API, PyTorch or paid compute is required. NumPy replaces the originally suggested PyTorch/SB3 stack for this lightweight reproducible prototype. No model is trained on real construction project outcomes, and no recommendations can authorize site work.

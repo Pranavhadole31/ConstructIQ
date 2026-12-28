@@ -1,6 +1,6 @@
-// Transparent scenario-based decision support, not a trained statistical model.
+// Transparent simulator and exhaustive baseline used by the RL environment.
 // The six actions are evaluated individually and in all useful combinations.
-import {normalizeScenario, simulate, recoveryLabels} from './engine.mjs?v=0.5.0';
+import {normalizeScenario, simulate, recoveryLabels} from './engine.mjs?v=0.6.0';
 
 export const recoveryAssumptions = Object.freeze({
   crew: 'Scenario assumes qualified replacement workers available at disruption start.',
@@ -12,7 +12,7 @@ function clean(input,project){
  const config=normalizeScenario(input,project);
  return {...config,availableWorkers:config.availableWorkers??project.crew,intervention:'none',...Object.fromEntries(fields.map(k=>[k,0]))};
 }
-export function predictRecovery(input,project){
+export function recoveryEnvironment(input,project){
  const c=clean(input,project),baseline=simulate(c,project),original=simulate({labour:100,material:0,weather:0,intervention:'none'},project);
  const actions=[];
  const add=(key,field,amount,cautious,detail,requirement,unit)=>{if(amount>0)actions.push({key,field,amount,cautious,detail,requirement,unit});};
@@ -35,6 +35,11 @@ export function predictRecovery(input,project){
     recovered:baseline.duration-result.duration,cautiousDuration:cautious.duration,
     cautiousRecovered:baseline.duration-cautious.duration};
  };
+ return {conditions:c,project,baseline,original,actions,makeConfig,evaluate};
+}
+export function predictRecovery(input,project,environment=null){
+ const env=environment||recoveryEnvironment(input,project);
+ const {conditions:c,baseline,original,actions,evaluate}=env;
  const options=[evaluate([]),...actions.map(a=>evaluate([a]))];
  const combinations=[];
  for(let mask=1;mask<(1<<actions.length);mask++){

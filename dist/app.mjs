@@ -1,10 +1,11 @@
-import {defaultProject,makeProject,defaults,normal,snapshot,percent,normalizeScenario,recoveryLabels} from './engine.mjs?v=0.5.0';
-import {predictRecovery} from './planner.mjs?v=0.5.0';
-import {createViewer,buildGeometry,componentStatus} from './viewer.mjs?v=0.5.0';
+import {defaultProject,makeProject,defaults,normal,snapshot,percent,normalizeScenario,recoveryLabels} from './engine.mjs?v=0.6.0';
+import {recommendWithRL} from './rl-policy.mjs?v=0.6.0';
+import {benchmark} from './rl-benchmark.mjs?v=0.6.0';
+import {createViewer,buildGeometry,componentStatus} from './viewer.mjs?v=0.6.0';
 const $=id=>document.getElementById(id);
 let project=defaultProject;
 try{const saved=localStorage.getItem('constructiq-project-v03');if(saved)project=makeProject(JSON.parse(saved));}catch{}
-let plan=predictRecovery(defaults,project),config=plan.recommended.config,runs={baseline:plan.original,disrupted:plan.baseline,selected:plan.recommended.result},day=Math.min(40,runs.selected.duration),playing=null,selectedFloor='all',modelMode='progress',pickedComponent=null;
+let plan=recommendWithRL(defaults,project),config=plan.recommended.config,runs={baseline:plan.original,disrupted:plan.baseline,selected:plan.recommended.result},day=Math.min(40,runs.selected.duration),playing=null,selectedFloor='all',modelMode='progress',pickedComponent=null;
 const viewer=createViewer($('siteCanvas'),(floor,item)=>{selectedFloor=floor;pickedComponent=item;$('floorSelect').value=floor;draw(snapshot(runs.selected,day));});
 const labels=recoveryLabels;
 const fmt=n=>n>0?'+'+n:String(n);
@@ -89,6 +90,12 @@ function render(){
  $('recommendationHeadline').innerHTML=best.key==='none'
    ?'<strong>No schedule improvement predicted under the tested assumptions</strong><p>Keep the disrupted baseline for comparison. Review the site constraints before spending on additional resources. '+plan.evaluated+' candidate plans evaluated.</p>'
    :'<strong>Recommended: '+best.label+'</strong><p>Estimated completion <b>Day '+best.result.duration+'</b> · '+recoveredText(best.recovered)+' · '+(config.intervention===best.key?'Currently previewing recommendation.':'Select its card to preview the recommendation.')+' '+plan.evaluated+' candidate plans evaluated.</p>';
+ const {rl}=plan,proposal=rl.proposal,reference=rl.reference;
+ const pct=Math.round(100*benchmark.exactFinishMatches/benchmark.scenarios);
+ const actionNames=proposal?.actions.map(a=>recoveryLabels[a.key]).join(' + ')||'Stop / no intervention';
+ const badge=rl.source==='rl'?'Learned plan accepted':'Verified baseline preferred';
+ const comparison=proposal?'DQN + redundancy check: Day '+proposal.result.duration+' · exhaustive comparison: Day '+reference.result.duration+'.':'Learned policy unavailable. The baseline remains active.';
+ $('rlStatus').innerHTML='<div class="rl-top"><div><span class="rl-eyebrow">TRAINED DOUBLE DQN · LOCAL INFERENCE</span><h3>'+badge+'</h3><p>'+comparison+'</p></div><div class="rl-badge '+(rl.source==='rl'?'accepted':'fallback')+'">'+(rl.source==='rl'?'RL verified':'Verified fallback')+'</div></div><div class="rl-metrics"><div><span>Learned proposal</span><strong>'+actionNames+'</strong></div><div><span>Raw DQN finish match</span><strong>'+pct+'% ('+benchmark.exactFinishMatches+'/'+benchmark.scenarios+')</strong></div><div><span>Mean finish gap vs. exhaustive</span><strong>'+benchmark.meanFinishRegret+' days</strong></div></div><details><summary>Model training & decision trace</summary><p>Trained on '+rl.training.scenarios+' simulated projects, '+rl.training.transitions.toLocaleString()+' experience transitions and '+rl.training.gradientSteps.toLocaleString()+' gradient updates. The model adds candidate interventions one at a time, then stops.</p><p>'+(proposal?.trace.length?proposal.trace.map(t=>recoveryLabels[t.action]+' → Day '+t.finishDay).join(' · '):'No intervention selected.')+'</p><p>'+(proposal?.removed.length?'Redundant actions removed: '+proposal.removed.map(a=>recoveryLabels[a]).join(', ')+'.':'No redundant actions removed.')+'</p><p>Held-out synthetic results only; not real-project accuracy. Raw DQN worst finish gap: '+benchmark.worstFinishRegret+' days. After redundant-action removal, '+benchmark.acceptedAfterPruning+'/'+benchmark.scenarios+' proposals met the baseline objective. The exhaustive simulator overrides any weaker plan. No intervention is applied to a real site.</p></details>';
  const blocks=Object.entries(plan.blockedCounts).sort((a,b)=>b[1]-a[1]);
  $('diagnosis').textContent=blocks.length?'Observed simulated blockers: '+blocks.map(([k,n])=>k+' ('+n+' activity-days)').join(' · ')+'.':'No activity was blocked in the disrupted schedule; lower productivity may still delay work.';
  $('weatherAdvice').textContent=plan.weatherAdvice||'';$('weatherAdvice').hidden=!plan.weatherAdvice;
@@ -140,7 +147,7 @@ $('projectForm').onsubmit=e=>{e.preventDefault();try{changeProject(makeProject({
 $('floorSelect').onchange=()=>{selectedFloor=$('floorSelect').value;pickedComponent=null;draw(snapshot(runs.selected,day));};
 $('modelMode').onchange=()=>{modelMode=$('modelMode').value;pickedComponent=null;draw(snapshot(runs.selected,day));};
 $('zoomIn').onclick=()=>viewer.zoom(.86);$('zoomOut').onclick=()=>viewer.zoom(1.16);$('resetView').onclick=()=>{selectedFloor='all';pickedComponent=null;$('floorSelect').value='all';viewer.reset();draw(snapshot(runs.selected,day));};
-function setPlan(next){plan=predictRecovery(next,project);config=plan.recommended.config;runs={baseline:plan.original,disrupted:plan.baseline,selected:plan.recommended.result};}
+function setPlan(next){plan=recommendWithRL(next,project);config=plan.recommended.config;runs={baseline:plan.original,disrupted:plan.baseline,selected:plan.recommended.result};}
 function runConfig(next){setPlan(next);syncControls();day=Math.min(day,runs.selected.duration);render();}
 function chooseSolution(key){const option=plan.options.find(o=>o.key===key);if(!option)return;config=option.config;runs={baseline:plan.original,disrupted:plan.baseline,selected:option.result};day=Math.min(day,runs.selected.duration);render();}
 function apply(){runConfig(configFromUI());}
@@ -148,7 +155,7 @@ document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>runConfig(pr
 $('guideBtn').onclick=()=>{const open=$('guideFlow').classList.toggle('hidden')===false;$('guideBtn').setAttribute('aria-expanded',String(open));$('guideBtn').textContent=open?'Hide explanation':'How it works';};
 $('scheduleLink').onclick=()=>{document.querySelector('[data-tab="schedule"]').click();window.scrollTo({top:0,behavior:'smooth'});};
 function download(name,data,type){const u=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}
-$('report').onclick=()=>download('twin-scenario.json',JSON.stringify({project:{name:project.name,type:project.type,floors:project.floors,crew:project.crew,pace:project.pace},limitations:'Deterministic research simulation, not a live forecast; intervention cost not modelled; site conditions are user inputs; recovery assumptions are generated by transparent rules and not empirically validated.',inspectionDay:day,recoveryModel:{recommended:plan.recommended.key,evaluated:plan.evaluated,options:plan.options.map(o=>({key:o.key,actions:o.actions,estimatedDuration:o.result.duration,cautiousDuration:o.cautiousDuration,recovered:o.recovered,config:o.config}))},...runs},null,2),'application/json');
+$('report').onclick=()=>download('twin-scenario.json',JSON.stringify({project:{name:project.name,type:project.type,floors:project.floors,crew:project.crew,pace:project.pace},limitations:'RL trained on synthetic simulated transitions; proposals verified against exhaustive simulation. Not real-project accuracy; no intervention cost or operational feasibility validation.',inspectionDay:day,recoveryModel:{algorithm:'Double DQN with exhaustive verification',training:plan.rl.training,benchmark,source:plan.rl.source,learnedProposal:plan.rl.proposal?{actions:plan.rl.proposal.actions,finishDay:plan.rl.proposal.result.duration,rawFinishDay:plan.rl.proposal.rawDuration,removed:plan.rl.proposal.removed,trace:plan.rl.proposal.trace}:null,recommended:plan.recommended.key,evaluated:plan.evaluated,options:plan.options.map(o=>({key:o.key,actions:o.actions,estimatedDuration:o.result.duration,cautiousDuration:o.cautiousDuration,recovered:o.recovered,config:o.config}))},...runs},null,2),'application/json');
 $('csv').onclick=()=>download('activity-schedule.csv',['id,activity,predecessors,baseline_start,baseline_finish,scenario_start,scenario_finish',...runs.selected.activities.map(t=>{const b=runs.baseline.activities.find(a=>a.id===t.id);return [t.id,t.name,t.deps.join('|'),b.start,b.end,t.start,t.end].join(',')})].join('\n'),'text/csv');
 $('apply').onclick=apply;$('reset').onclick=()=>{setPlan(defaults);syncControls();day=Math.min(40,runs.selected.duration);viewer.reset();render()};
 for(const id of ['onset','labour','material','weather'])$(id).addEventListener('input',updateControlLabels);
