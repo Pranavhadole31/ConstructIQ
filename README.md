@@ -1,5 +1,5 @@
 # ConstructIQ — Construction Twin Lab
-**Digital Agency OS · v0.3 research prototype**
+**Digital Agency OS · v0.4 research prototype**
 
 An interactive, dependency-free synthetic construction scheduling and perspective 3D project twin. Built for contractor walkthroughs and engineering scenario exploration.
 
@@ -33,3 +33,9 @@ Project data is original and synthetic. No SCOPE dataset or proprietary model is
 
 ## Future milestones
 CSV schedule import/validation, Next.js/FastAPI migration if justified, real site progress updates, costs, richer constraints, BIM integration, licensed data and predictive evaluation. Review code and third-party dataset licensing separately before distribution.
+
+## v0.4 — Manual site-condition and recovery simulator
+
+In the site overview, enter the actual remaining crew, shortage duration, individual productivity, material delay and affected activity group, weather stoppage, equipment downtime, approval hold, and quality-correction hold. Enter the assumed improvements from adding workers, accelerating material delivery, restoring equipment, coordinating legitimate approval clearance, or completing quality corrections. Compare each action and the combined plan, then apply an option to the linked schedule and 3D model.
+
+Results are deterministic what-if calculations, not trained ML forecasts. Conditions share one start day. A manual crew recovery restores at most the planned crew; material and other hold reductions cannot exceed the entered disruption. Adverse weather is not bypassed. No safety, quality, cost or operational feasibility validation is performed. The SCOPE and slope-stability datasets are not used, bundled or published.

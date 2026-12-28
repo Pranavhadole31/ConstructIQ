@@ -1,19 +1,19 @@
-import {defaultProject,makeProject,defaults,normal,simulate,snapshot,percent,compare} from './engine.mjs';
+import {defaultProject,makeProject,defaults,normal,simulate,snapshot,percent,compare,normalizeScenario,recoveryOptions,recoveryLabels} from './engine.mjs';
 import {createViewer} from './viewer.mjs';
 const $=id=>document.getElementById(id);
 let project=defaultProject;
 try{const saved=localStorage.getItem('constructiq-project-v03');if(saved)project=makeProject(JSON.parse(saved));}catch{}
-let config={...defaults},runs=compare(config,project),day=Math.min(40,runs.selected.duration),playing=null,selectedFloor='all';
+let config=normalizeScenario(defaults,project),runs=compare(config,project),day=Math.min(40,runs.selected.duration),playing=null,selectedFloor='all';
 const viewer=createViewer($('siteCanvas'),floor=>{selectedFloor=floor;$('floorSelect').value=floor;draw(snapshot(runs.selected,day));});
-const labels={none:'No intervention',crew:'Additional crew',expedite:'Expedite steel',combined:'Combined recovery'};
-const help={none:'Use the disrupted baseline without corrective actions.',crew:'Adds two crew slots and up to 25 percentage points of labour productivity during the 14-day disruption.',expedite:'Assumes steel can arrive in half the original hold time, rounded up.',combined:'Applies both recovery assumptions. Additional cost is not modelled.'};
+const labels=recoveryLabels;
+const help={none:'Use the disrupted baseline without corrective actions.',crew:'Use the entered additional workers during the shortage.',expedite:'Use the entered material delivery improvement.',repair:'Use the entered equipment restoration improvement.',approval:'Use the entered legitimate approval clearance improvement.',quality:'Use the entered quality correction improvement.',combined:'Apply all entered recovery assumptions. Weather holds remain unchanged.'};
 const fmt=n=>n>0?'+'+n:String(n);
 const presets={
  normal:{...normal},labour:{...normal,onset:18,labour:60},
  steel:{...normal,onset:18,material:10},rain:{...normal,onset:12,weather:7},
  combined:{...defaults}
 };
-const plainLabels={none:'Doing nothing',crew:'Adding crew',expedite:'Getting steel sooner',combined:'Trying both'};
+const plainLabels={none:'Doing nothing',crew:'Adding workers',expedite:'Getting materials sooner',repair:'Restoring equipment',approval:'Resolving approval delays',quality:'Resolving the quality hold',combined:'Combining recovery actions'};
 const stages=[
  {name:'Foundation',phase:'foundation',heights:[9,9,9,9]},
  {name:'Building frame',phase:'frame',heights:[15,26,36,36]},
@@ -22,7 +22,7 @@ const stages=[
  {name:'Finishing & checks',phase:'finish',heights:[29,29,29,29]}
 ];
 function activePreset(){
- return Object.keys(presets).find(k=>['onset','labour','material','weather'].every(f=>presets[k][f]===config[f]));
+ return Object.keys(presets).find(k=>{const p=normalizeScenario(presets[k],project);return ['onset','labour','material','weather','availableWorkers','labourDays','materialScope','equipment','approval','quality'].every(f=>p[f]===config[f]);});
 }
 function paintSelection(){
  document.querySelectorAll('[data-preset]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.preset===activePreset())));
@@ -52,9 +52,25 @@ function renderContractorViews(s){
  $('impactFlow').innerHTML=path.map(id=>{const a=selected.activities.find(t=>t.id===id),b=baseline.activities.find(t=>t.id===id),delta=a.end-b.end;return '<div class="impact-node '+(delta>0?'delayed':'')+'"><strong>'+a.name+'</strong><small>Planned: day '+b.end+'</small><small>Scenario: day '+a.end+'</small><span class="shift">'+(delta>0?fmt(delta)+' days late':delta===0?'On time':fmt(delta)+' days early')+'</span></div>';}).join('<span class="impact-arrow" aria-hidden="true">›</span>');
  paintSelection();
 }
-function configFromUI(){return {onset:+$('onset').value,labour:+$('labour').value,material:+$('material').value,weather:+$('weather').value,intervention:$('intervention').value};}
+function configFromUI(){return {...config,onset:+$('onset').value,labour:+$('labour').value,material:+$('material').value,weather:+$('weather').value,intervention:$('intervention').value};}
 function updateControlLabels(){for (const id of ['onset','labour','material','weather'])$(id+'Out').textContent=$(id).value+(id==='labour'?'%':' days');$('interventionHelp').textContent=help[$('intervention').value];}
-function syncControls(){for(const k of Object.keys(config))$(k).value=config[k];updateControlLabels();}
+const fieldMap={onset:'manualOnset',availableWorkers:'manualWorkers',labourDays:'manualLabourDays',labour:'manualProductivity',material:'manualMaterial',materialScope:'manualScope',weather:'manualWeather',equipment:'manualEquipment',approval:'manualApproval',quality:'manualQuality',crewAdd:'manualCrewAdd',materialSaved:'manualMaterialSaved',equipmentSaved:'manualEquipmentSaved',approvalSaved:'manualApprovalSaved',qualitySaved:'manualQualitySaved'};
+function syncControls(){
+ for(const k of ['onset','labour','material','weather','intervention'])$(k).value=config[k];
+ $('manualWorkers').max=project.crew;$('plannedWorkers').textContent='Planned crew: '+project.crew+' workers';
+ for(const [k,id] of Object.entries(fieldMap)){
+  let value=config[k];if(value===null)value=k==='availableWorkers'?project.crew:Math.floor(config[k.replace('Saved','')]/2);
+  $(id).value=value;
+ }
+ updateControlLabels();$('manualError').textContent='';
+}
+function readManual(){
+ const next={...config,intervention:'none'};
+ for(const [k,id] of Object.entries(fieldMap))next[k]=k==='materialScope'?$(id).value:Number($(id).value);
+ return normalizeScenario(next,project);
+}
+$('manualForm').onsubmit=e=>{e.preventDefault();try{runConfig(readManual());$('manualResults').scrollIntoView({behavior:'smooth',block:'start'});}catch(err){$('manualError').textContent=err.message;}};
+
 function statusAt(t,s){if(s.progress[t.id]>=1-1e-8)return 'Complete';if(s.blocked.some(b=>b.id===t.id))return 'Blocked';if(s.progress[t.id]>0)return 'In progress';return 'Pending';}
 function bar(n,v,max,color){return '<div class="barrow"><div class="barlabel"><span>'+n+'</span><strong>'+v+' days</strong></div><div class="track"><div class="fill" style="width:'+100*v/max+'%;background:'+color+'"></div></div></div>';}
 function render(){
@@ -68,7 +84,12 @@ function render(){
  $('activityTable').innerHTML=selected.activities.map(t=>{const b=baseline.activities.find(a=>a.id===t.id);return '<tr><td>'+t.name+'</td><td>'+ (t.deps.join(', ')||'—')+'</td><td>'+t.start+'</td><td>'+t.end+'</td><td>'+fmt(t.end-b.end)+'</td><td>'+statusAt(t,s)+'</td></tr>';}).join('');
  const horizon=Math.ceil(max/10)*10;
  $('gantt').innerHTML='<div class="gantt-inner"><div class="gantt-row"><span>Activity</span><div style="display:flex;justify-content:space-between">'+Array.from({length:11},(_,i)=>'<span>'+i*horizon/10+'</span>').join('')+'</div></div>'+selected.activities.map(t=>{const b=baseline.activities.find(a=>a.id===t.id);return '<div class="gantt-row"><span>'+t.name+'</span><div class="gantt-track"><div title="Baseline '+b.start+'–'+b.end+'" class="gbar" style="left:'+100*b.start/horizon+'%;width:'+100*(b.end-b.start)/horizon+'%"></div><div title="Selected '+t.start+'–'+t.end+'" class="gbar sel" style="left:'+100*t.start/horizon+'%;width:'+100*(t.end-t.start)/horizon+'%"></div></div></div>';}).join('')+'<div class="legend"><span><i style="background:#8da8c9"></i> Original</span><span><i style="background:#57d7b6"></i> Scenario</span></div><p>Bars span first start to final finish, including interruptions.</p></div>';
- const options=Object.keys(labels).map(key=>({key,result:simulate({...config,intervention:key},project)}));const optMax=Math.max(...options.map(o=>o.result.duration));const best=options.reduce((a,b)=>a.result.duration<=b.result.duration?a:b);
+ const options=recoveryOptions(config,project).sort((a,b)=>a.result.duration-b.result.duration);const optMax=Math.max(...options.map(o=>o.result.duration));const best=options[0];
+ $('solutionResults').innerHTML=options.map(o=>{
+ const gain=disrupted.duration-o.result.duration,late=o.result.duration-baseline.duration,chosen=o.key===config.intervention;
+ return '<div class="solution-card '+(chosen?'chosen':'')+'"><div class="solution-main"><strong>'+o.label+'</strong><span>'+ (gain>0?gain+' days recovered':gain===0?'No days recovered':(-gain)+' days slower')+'</span></div><div class="solution-number">Day '+o.result.duration+'</div><small>'+ (late>0?late+' days behind original plan':late===0?'Matches original plan':(-late)+' days ahead of original plan')+'</small><button class="btn '+(chosen?'primary':'')+'" data-solution="'+o.key+'" aria-pressed="'+chosen+'">'+(chosen?'Selected':'Test this solution')+'</button></div>';
+ }).join('');
+ $('solutionResults').querySelectorAll('[data-solution]').forEach(b=>b.onclick=()=>runConfig({...config,intervention:b.dataset.solution}));
  $('options').innerHTML=options.map(o=>bar(labels[o.key]+(o.key===config.intervention?' · selected':''),o.result.duration,optMax,o.key===best.key?'#57d7b6':'#809ab6')).join('');
  $('recommendations').innerHTML='<div class="activityrow"><span>Shortest simulated option</span><strong>'+labels[best.key]+'</strong></div><div class="activityrow"><span>Expected duration</span><strong>'+best.result.duration+' days</strong></div><div class="activityrow"><span>Recovery opportunity</span><strong>'+ (disrupted.duration-best.result.duration)+' days</strong></div><p style="margin-top:12px">Review crew availability, procurement cost, safety constraints and contractual impacts before accepting any change. No cost data is available in this demonstration.</p>';
  $('log').innerHTML=selected.log.filter(e=>e.day<=day).map(e=>'<div class="activityrow"><span>'+e.event+'</span><small>Day '+e.day+'</small></div>').join('')||'<p>No completed activities yet.</p>';
@@ -83,11 +104,11 @@ function draw(s){
 function refreshProject(){
  $('projectName').textContent=project.name;$('projectMeta').textContent=project.type+' · '+project.tasks.length+' activities · '+project.floors+' floors · '+project.crew+' workers';
  $('floorSelect').innerHTML='<option value="all">All floors</option><option value="foundation">Foundation</option>'+Array.from({length:project.floors},(_,i)=>'<option value="'+(i+1)+'">'+(i===0?'Ground floor':'Floor '+(i+1))+'</option>').join('')+'<option value="roof">Roof & envelope</option>';
- selectedFloor='all';$('floorSelect').value=selectedFloor;$('onset').max=Math.max(45,runs.baseline.duration-1);
+ selectedFloor='all';$('floorSelect').value=selectedFloor;$('onset').max=365;
 }
 function changeProject(p){
  if(playing){clearInterval(playing);playing=null;$('play').textContent='▶ Play progress';}
- project=p;config={...defaults};runs=compare(config,project);day=Math.min(40,runs.selected.duration);refreshProject();syncControls();viewer.setState(project,snapshot(runs.selected,day));render();
+ project=p;config=normalizeScenario(defaults,project);runs=compare(config,project);day=Math.min(40,runs.selected.duration);refreshProject();syncControls();viewer.setState(project,snapshot(runs.selected,day));render();
  try{if(p===defaultProject)localStorage.removeItem('constructiq-project-v03');else localStorage.setItem('constructiq-project-v03',JSON.stringify({name:p.name,type:p.type,floors:p.floors,crew:p.crew,pace:p.pace}));}catch{}
  $('projectDialog').close();
 }
@@ -99,16 +120,16 @@ $('loadSample').onclick=()=>changeProject(defaultProject);
 $('projectForm').onsubmit=e=>{e.preventDefault();try{changeProject(makeProject({name:$('newName').value,type:$('newType').value,floors:+$('newFloors').value,crew:+$('newCrew').value,pace:+$('newPace').value}));}catch(err){$('projectError').textContent=err.message;}};
 $('floorSelect').onchange=()=>{selectedFloor=$('floorSelect').value;draw(snapshot(runs.selected,day));};
 $('zoomIn').onclick=()=>viewer.zoom(.86);$('zoomOut').onclick=()=>viewer.zoom(1.16);$('resetView').onclick=()=>viewer.reset();
-function runConfig(next){config={...next};syncControls();runs=compare(config,project);day=Math.min(day,runs.selected.duration);render();}
+function runConfig(next){const normalized=normalizeScenario(next,project),result=compare(normalized,project);config=normalized;runs=result;syncControls();day=Math.min(day,runs.selected.duration);render();}
 function apply(){runConfig(configFromUI());}
 document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>runConfig(presets[b.dataset.preset]));
 document.querySelectorAll('[data-recovery]').forEach(b=>b.onclick=()=>runConfig({...config,intervention:b.dataset.recovery}));
 $('guideBtn').onclick=()=>{const open=$('guideFlow').classList.toggle('hidden')===false;$('guideBtn').setAttribute('aria-expanded',String(open));$('guideBtn').textContent=open?'Hide explanation':'How it works';};
 $('scheduleLink').onclick=()=>{document.querySelector('[data-tab="schedule"]').click();window.scrollTo({top:0,behavior:'smooth'});};
 function download(name,data,type){const u=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}
-$('report').onclick=()=>download('twin-scenario.json',JSON.stringify({project:{name:project.name,type:project.type,floors:project.floors,crew:project.crew,pace:project.pace},limitations:'Deterministic research simulation, not a live forecast; intervention cost not modelled.',inspectionDay:day,...runs},null,2),'application/json');
+$('report').onclick=()=>download('twin-scenario.json',JSON.stringify({project:{name:project.name,type:project.type,floors:project.floors,crew:project.crew,pace:project.pace},limitations:'Deterministic research simulation, not a live forecast; intervention cost not modelled; all inputs and solutions are user assumptions.',inspectionDay:day,...runs},null,2),'application/json');
 $('csv').onclick=()=>download('activity-schedule.csv',['id,activity,predecessors,baseline_start,baseline_finish,scenario_start,scenario_finish',...runs.selected.activities.map(t=>{const b=runs.baseline.activities.find(a=>a.id===t.id);return [t.id,t.name,t.deps.join('|'),b.start,b.end,t.start,t.end].join(',')})].join('\n'),'text/csv');
-$('apply').onclick=apply;$('reset').onclick=()=>{config={...defaults};syncControls();runs=compare(config,project);day=Math.min(40,runs.selected.duration);viewer.reset();render()};
+$('apply').onclick=apply;$('reset').onclick=()=>{config=normalizeScenario(defaults,project);syncControls();runs=compare(config,project);day=Math.min(40,runs.selected.duration);viewer.reset();render()};
 for(const id of ['onset','labour','material','weather','intervention'])$(id).addEventListener('input',updateControlLabels);
 $('day').oninput=()=>{day=+$('day').value;render()};$('rotate').onclick=()=>{viewer.orbit(Math.PI/4);};
 $('play').onclick=()=>{if(playing){clearInterval(playing);playing=null;$('play').textContent='▶ Play progress';return;}if(day>=runs.selected.duration)day=0;$('play').textContent='Ⅱ Pause';playing=setInterval(()=>{day++;if(day>=runs.selected.duration){day=runs.selected.duration;clearInterval(playing);playing=null;$('play').textContent='▶ Play progress';}render();},350)};

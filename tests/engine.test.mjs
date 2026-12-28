@@ -29,3 +29,29 @@ const camera={yaw:0,pitch:.5,distance:30,target:[5,4,4]};
 assert.deepEqual(projectPoint([5,4,4],camera,800,400),[400,200,30]);
 assert.notDeepEqual(projectPoint([2,3,2],camera,800,400),projectPoint([2,3,2],{...camera,yaw:1},800,400));
 console.log('Passed 27 custom-project combinations and perspective projection checks.');
+
+import {normalizeScenario,recoveryOptions,effectiveScenario,defaultProject} from '../dist/engine.mjs';
+const manual={...normal,onset:18,availableWorkers:2,labourDays:14,material:17,materialScope:'steel',weather:4,equipment:10,approval:8,quality:0,crewAdd:4,materialSaved:12,equipmentSaved:7,approvalSaved:6,qualitySaved:0};
+const manualRuns=compare({...manual,intervention:'combined'});
+assert.equal(manualRuns.baseline.duration,61);
+assert.ok(manualRuns.disrupted.duration>manualRuns.baseline.duration);
+assert.ok(manualRuns.selected.duration<manualRuns.disrupted.duration);
+assert.equal(snapshot(manualRuns.disrupted,19).capacity,2);
+assert.equal(snapshot(manualRuns.selected,19).capacity,6);
+assert.equal(effectiveScenario({...manual,intervention:'expedite'}).effectiveMaterial,5);
+assert.equal(effectiveScenario({...manual,intervention:'combined'}).weather,4);
+assert.equal(effectiveScenario({...manual,materialSaved:90,intervention:'combined'}).effectiveMaterial,0);
+assert.ok(recoveryOptions(manual).some(o=>o.key==='repair'));
+assert.ok(recoveryOptions(manual).some(o=>o.key==='approval'));
+assert.throws(()=>normalizeScenario({...manual,availableWorkers:7},defaultProject));
+assert.throws(()=>normalizeScenario({...manual,material:-1}));
+for(const scope of ['steel','foundation','services','finish','all']){
+ const c={...manual,materialScope:scope,quality:30};
+ for(const o of recoveryOptions(c)){
+  const a=o.result,byId=Object.fromEntries(a.activities.map(t=>[t.id,t]));
+  assert.equal(percent(a,a.duration),100);
+  assert.ok(a.history.every(s=>s.used<=s.capacity));
+  for(const t of a.activities)for(const d of t.deps)assert.ok(t.start>=byId[d].end);
+ }
+}
+console.log('Manual recovery simulation:',{baseline:manualRuns.baseline.duration,disrupted:manualRuns.disrupted.duration,combined:manualRuns.selected.duration});

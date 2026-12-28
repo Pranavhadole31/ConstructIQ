@@ -26,30 +26,58 @@ export function makeProject({name,type,floors,crew,pace}){
  return {name:name.trim(),type,floors,crew,pace,tasks:list};
 }
 export const defaults={onset:15,labour:65,material:7,weather:4,intervention:'none'};
-export const normal={onset:15,labour:100,material:0,weather:0,intervention:'none'};
+export const normal={onset:15,labour:100,material:0,weather:0,intervention:'none',availableWorkers:null,labourDays:14,materialScope:'steel',equipment:0,approval:0,quality:0,crewAdd:2,materialSaved:null,equipmentSaved:null,approvalSaved:null,qualitySaved:null};
+export const recoveryLabels={none:'No intervention',crew:'Add workers',expedite:'Faster material delivery',repair:'Restore equipment',approval:'Resolve approval delay',quality:'Resolve quality hold',combined:'Combined recovery'};
+const integer=(v,min,max,name)=>{if(!Number.isInteger(v)||v<min||v>max)throw new Error(name+' must be between '+min+' and '+max);return v;};
+export function normalizeScenario(input,project=defaultProject){
+ const c={...normal,...input};
+ integer(c.onset,0,365,'Start day');integer(c.labour,40,100,'Productivity');integer(c.labourDays,0,90,'Workforce disruption days');
+ for(const k of ['material','weather','equipment','approval','quality'])integer(c[k],0,90,k);
+ integer(c.crewAdd,0,30,'Additional workers');
+ if(c.availableWorkers!==null)integer(c.availableWorkers,0,project.crew,'Available workers');
+ for(const k of ['materialSaved','equipmentSaved','approvalSaved','qualitySaved'])if(c[k]!==null)integer(c[k],0,90,k);
+ if(!['steel','foundation','services','finish','all'].includes(c.materialScope))throw new Error('Invalid material scope');
+ if(!Object.hasOwn(recoveryLabels,c.intervention))throw new Error('Invalid intervention');
+ return c;
+}
+function reduction(days,requested){return Math.max(0,days-(requested===null?Math.floor(days/2):Math.min(requested,days)));}
+export function effectiveScenario(input,project=defaultProject){
+ const c=normalizeScenario(input,project),enabled=k=>c.intervention===k||c.intervention==='combined';
+ return {...c,effectiveMaterial:enabled('expedite')?reduction(c.material,c.materialSaved):c.material,effectiveEquipment:enabled('repair')?reduction(c.equipment,c.equipmentSaved):c.equipment,effectiveApproval:enabled('approval')?reduction(c.approval,c.approvalSaved):c.approval,effectiveQuality:enabled('quality')?reduction(c.quality,c.qualitySaved):c.quality,recoverCrew:enabled('crew')};
+}
+export function recoveryOptions(config,project=defaultProject){
+ const c=normalizeScenario(config,project), keys=['none'];
+ if(c.labour<100||c.availableWorkers!==null&&c.availableWorkers<project.crew)keys.push('crew');
+ if(c.material)keys.push('expedite');if(c.equipment)keys.push('repair');if(c.approval)keys.push('approval');if(c.quality)keys.push('quality');
+ if(keys.length>2)keys.push('combined');
+ if(!keys.includes(c.intervention))keys.push(c.intervention);
+ return keys.map(key=>({key,label:recoveryLabels[key],result:simulate({...c,intervention:key},project)}));
+}
 export function simulate(input=normal,project=defaultProject){
  const {tasks,crew:capacity}=project;
- const c={...normal,...input};
- c.onset=Math.max(0,Math.round(c.onset)); c.labour=Math.min(100,Math.max(40,c.labour)); 
- const recovery=c.intervention==='crew'||c.intervention==='combined';
- const expedite=c.intervention==='expedite'||c.intervention==='combined';
+ const c=effectiveScenario(input,project);
+ const recovery=c.recoverCrew;
  let states=Object.fromEntries(tasks.map(t=>[t.id,{...t,remaining:t.days,start:null,end:null,worked:0}]));
  const history=[], log=[]; let day=0;
  while(day<730 && Object.values(states).some(t=>t.remaining>1e-8)){
-  let shock=day>=c.onset && day<c.onset+14;
-  const crewCap=capacity+(shock&&recovery?2:0);
+  let shock=day>=c.onset && day<c.onset+c.labourDays;
+  const crewCap=shock?(c.availableWorkers===null?capacity+(recovery?c.crewAdd:0):Math.min(capacity,c.availableWorkers+(recovery?c.crewAdd:0))):capacity;
   let used=0,blocked=[];
   const doneAtStart=new Set(Object.values(states).filter(t=>t.end!==null).map(t=>t.id));
   const ready=Object.values(states).filter(t=>t.remaining>1e-8&&t.deps.every(id=>doneAtStart.has(id))).sort((a,b)=>(a.start===null)-(b.start===null)||a.id.localeCompare(b.id));
   for(const t of ready){
    let reason='';
-   const materialDays=expedite?Math.ceil(c.material/2):c.material;
-   if(t.kind==='steel'&&day>=c.onset&&day<c.onset+materialDays)reason='Steel delivery hold';
-   if(t.kind!=='indoor'&&day>=c.onset&&day<c.onset+c.weather)reason='Weather hold';
+   const within=duration=>day>=c.onset&&day<c.onset+duration;
+   const materialAffected=c.materialScope==='all'||c.materialScope==='steel'&&t.kind==='steel'||t.phase===c.materialScope;
+   if(materialAffected&&within(c.effectiveMaterial))reason='Material delivery hold';
+   if(t.kind!=='indoor'&&within(c.weather))reason='Weather hold';
+   if(['foundation','frame','roof'].includes(t.phase)&&within(c.effectiveEquipment))reason='Equipment unavailable';
+   if((t.name==='Foundation'||t.phase==='roof'||t.name==='Testing & inspection')&&within(c.effectiveApproval))reason='Approval / inspection pending';
+   if(t.phase==='finish'&&within(c.effectiveQuality))reason='Quality correction hold';
    if(!reason&&used+t.crew>crewCap)reason='Crew capacity';
    if(reason){blocked.push({id:t.id,reason});continue;}
    used+=t.crew;
-   const productivity=shock?Math.min(1,c.labour/100+(recovery?.25:0)):1;
+   const productivity=shock?Math.min(1,c.labour/100+(recovery&&c.availableWorkers===null?.25:0)):1;
    if(t.start===null)t.start=day;
    t.remaining=Math.max(0,t.remaining-productivity); t.worked++;
    if(t.remaining<1e-8){t.remaining=0;t.end=day+1;log.push({day:day+1,id:t.id,event:'Completed '+t.name});}
