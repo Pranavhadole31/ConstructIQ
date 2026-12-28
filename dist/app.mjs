@@ -1,5 +1,5 @@
 import {defaultProject,makeProject,defaults,normal,simulate,snapshot,percent,compare,normalizeScenario,recoveryOptions,recoveryLabels} from './engine.mjs';
-import {createViewer,buildGeometry,componentStatus} from './viewer.mjs';
+import {createViewer,buildGeometry,componentStatus} from './viewer.mjs?v=0.4.1';
 const $=id=>document.getElementById(id);
 let project=defaultProject;
 try{const saved=localStorage.getItem('constructiq-project-v03');if(saved)project=makeProject(JSON.parse(saved));}catch{}
