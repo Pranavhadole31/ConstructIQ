@@ -55,3 +55,22 @@ for(const scope of ['steel','foundation','services','finish','all']){
  }
 }
 console.log('Manual recovery simulation:',{baseline:manualRuns.baseline.duration,disrupted:manualRuns.disrupted.duration,combined:manualRuns.selected.duration});
+
+import {buildGeometry,modelModes} from '../dist/viewer.mjs';
+for(const floors of [1,3,8]){
+ const p=makeProject({name:'Architectural test',type:'Residential',floors,crew:6,pace:1});
+ const run=simulate(normal,p),early=snapshot(run,0),late=snapshot(run,run.duration);
+ const planned=buildGeometry(p,early,'progress');
+ for(const name of ['Foundation slab','Floor slab','Structural column','Structural beam','Exterior wall','Window glazing','Entrance door','Interior partition','Interior door','Staircase','Roof deck','Roof parapet','Service conduit']){
+  assert.ok(planned.some(g=>g.component===name),name+' is missing');
+ }
+ assert.ok(planned.filter(g=>g.component==='Exterior wall').every(g=>g.state==='pending'&&g.alpha<1));
+ assert.ok(buildGeometry(p,late,'completed').filter(g=>g.task!=='Site platform').every(g=>g.state==='complete'&&g.alpha===1));
+ assert.ok(!buildGeometry(p,late,'structure').some(g=>g.component==='Window glazing'));
+ const cutaway=buildGeometry(p,late,'cutaway','1');
+ assert.ok(!cutaway.some(g=>g.component==='Exterior wall'));
+ assert.ok(cutaway.some(g=>g.component==='Interior door'));
+ assert.ok(cutaway.every(g=>g.id==='1'||g.id==='foundation'));
+ for(const mode of modelModes)assert.ok(buildGeometry(p,late,mode).every(g=>g.bounds.every(Number.isFinite)&&g.bounds.slice(0,3).every((v,i)=>v<g.bounds[i+3])));
+}
+console.log('Architectural geometry, stage state and cutaway tests passed.');

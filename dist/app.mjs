@@ -1,10 +1,10 @@
 import {defaultProject,makeProject,defaults,normal,simulate,snapshot,percent,compare,normalizeScenario,recoveryOptions,recoveryLabels} from './engine.mjs';
-import {createViewer} from './viewer.mjs';
+import {createViewer,buildGeometry,componentStatus} from './viewer.mjs';
 const $=id=>document.getElementById(id);
 let project=defaultProject;
 try{const saved=localStorage.getItem('constructiq-project-v03');if(saved)project=makeProject(JSON.parse(saved));}catch{}
-let config=normalizeScenario(defaults,project),runs=compare(config,project),day=Math.min(40,runs.selected.duration),playing=null,selectedFloor='all';
-const viewer=createViewer($('siteCanvas'),floor=>{selectedFloor=floor;$('floorSelect').value=floor;draw(snapshot(runs.selected,day));});
+let config=normalizeScenario(defaults,project),runs=compare(config,project),day=Math.min(40,runs.selected.duration),playing=null,selectedFloor='all',modelMode='progress',pickedComponent=null;
+const viewer=createViewer($('siteCanvas'),(floor,item)=>{selectedFloor=floor;pickedComponent=item;$('floorSelect').value=floor;draw(snapshot(runs.selected,day));});
 const labels=recoveryLabels;
 const help={none:'Use the disrupted baseline without corrective actions.',crew:'Use the entered additional workers during the shortage.',expedite:'Use the entered material delivery improvement.',repair:'Use the entered equipment restoration improvement.',approval:'Use the entered legitimate approval clearance improvement.',quality:'Use the entered quality correction improvement.',combined:'Apply all entered recovery assumptions. Weather holds remain unchanged.'};
 const fmt=n=>n>0?'+'+n:String(n);
@@ -97,14 +97,25 @@ function render(){
  draw(s);
 }
 function draw(s){
- viewer.setState(project,s,selectedFloor);
+ viewer.setState(project,s,selectedFloor,modelMode);
+ const statusLabels={complete:'Complete',ongoing:'In progress',pending:'Not started',blocked:'Blocked',base:'Site base'};
+ const content=buildGeometry(project,s,modelMode,selectedFloor);
+ const unique=new Map();
+ for(const part of content){if(selectedFloor!=='all'&&part.id!==selectedFloor||part.state==='base')continue;const k=part.component+'|'+part.task+'|'+part.state;if(!unique.has(k))unique.set(k,part);}
+ const entries=[...unique.values()];
+ $('componentSummary').innerHTML=entries.map(p=>'<div class="component-row"><span><strong>'+p.component+'</strong><small>'+p.task+'</small></span><span class="component-state '+p.state+'">'+statusLabels[p.state]+'</span></div>').join('')||'<p class="help">No components in this view. Select a different zone or view.</p>';
+ if(pickedComponent){const current=content.find(p=>p.id===pickedComponent.id&&p.component===pickedComponent.component&&p.task===pickedComponent.task);$('pickedComponent').textContent=current?'Selected: '+current.component+' · '+statusLabels[current.state]+' · linked to '+current.task:'Select a visible component to inspect it.';}
+ else $('pickedComponent').textContent='Select a visible component to inspect it.';
+ const descriptions={progress:'Construction status colours; translucent grey architecture represents planned, not installed, components.',completed:'Illustrative completed design with material colours — not actual progress or measured BIM.',structure:'Structural geometry only, coloured by simulated construction status.',cutaway:'Exterior walls hidden to expose stairs, partitions, doors and services. Select a floor to isolate it.'};
+ $('modelDescription').textContent=descriptions[modelMode];
+
  const items=project.tasks.filter(t=>selectedFloor==='all'?t.phase==='frame':selectedFloor==='foundation'?t.phase==='foundation':selectedFloor==='roof'?t.phase==='roof':String(t.floor)===selectedFloor);
  $('floorDetails').innerHTML=items.map(t=>'<div><span>'+t.name+'</span><strong>'+Math.round(100*s.progress[t.id])+'% · '+statusAt(t,s)+'</strong></div>').join('');
 }
 function refreshProject(){
  $('projectName').textContent=project.name;$('projectMeta').textContent=project.type+' · '+project.tasks.length+' activities · '+project.floors+' floors · '+project.crew+' workers';
  $('floorSelect').innerHTML='<option value="all">All floors</option><option value="foundation">Foundation</option>'+Array.from({length:project.floors},(_,i)=>'<option value="'+(i+1)+'">'+(i===0?'Ground floor':'Floor '+(i+1))+'</option>').join('')+'<option value="roof">Roof & envelope</option>';
- selectedFloor='all';$('floorSelect').value=selectedFloor;$('onset').max=365;
+ selectedFloor='all';pickedComponent=null;$('floorSelect').value=selectedFloor;$('onset').max=365;
 }
 function changeProject(p){
  if(playing){clearInterval(playing);playing=null;$('play').textContent='▶ Play progress';}
@@ -118,8 +129,9 @@ $('newProject').onclick=()=>{$('projectError').textContent='';$('projectDialog')
 $('closeProject').onclick=()=>$('projectDialog').close();
 $('loadSample').onclick=()=>changeProject(defaultProject);
 $('projectForm').onsubmit=e=>{e.preventDefault();try{changeProject(makeProject({name:$('newName').value,type:$('newType').value,floors:+$('newFloors').value,crew:+$('newCrew').value,pace:+$('newPace').value}));}catch(err){$('projectError').textContent=err.message;}};
-$('floorSelect').onchange=()=>{selectedFloor=$('floorSelect').value;draw(snapshot(runs.selected,day));};
-$('zoomIn').onclick=()=>viewer.zoom(.86);$('zoomOut').onclick=()=>viewer.zoom(1.16);$('resetView').onclick=()=>viewer.reset();
+$('floorSelect').onchange=()=>{selectedFloor=$('floorSelect').value;pickedComponent=null;draw(snapshot(runs.selected,day));};
+$('modelMode').onchange=()=>{modelMode=$('modelMode').value;pickedComponent=null;draw(snapshot(runs.selected,day));};
+$('zoomIn').onclick=()=>viewer.zoom(.86);$('zoomOut').onclick=()=>viewer.zoom(1.16);$('resetView').onclick=()=>{selectedFloor='all';pickedComponent=null;$('floorSelect').value='all';viewer.reset();draw(snapshot(runs.selected,day));};
 function runConfig(next){const normalized=normalizeScenario(next,project),result=compare(normalized,project);config=normalized;runs=result;syncControls();day=Math.min(day,runs.selected.duration);render();}
 function apply(){runConfig(configFromUI());}
 document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>runConfig(presets[b.dataset.preset]));
